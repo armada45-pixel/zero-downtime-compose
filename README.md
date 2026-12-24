@@ -25,20 +25,24 @@ One run on 24 December 2026 (Docker 29, Compose 5, nginx 1.31):
 
 | Scene | Requests | Failed | Ran twice |
 |---|---|---|---|
-| Good release | 2,724 | 0 | 0 |
-| Nothing changed | 770 | 0 | 0 |
-| Release that never gets healthy: the old one stays | 3,944 | 0 | 0 |
-| Release that fails the smoke test: traffic goes back | 4,415 | 0 | 0 |
-| Script interrupted half way | 3,061 | 0 | 0 |
-| Script killed hard, then a good release | 5,705 | 0 | 0 |
-| Release that goes from one copy to two | 2,869 | 0 | 0 |
-| Release of both copies | 2,971 | 0 | 0 |
+| Good release | 2,679 | 0 | 0 |
+| Nothing changed | 769 | 0 | 0 |
+| Release that never gets healthy: the old one stays | 4,103 | 0 | 0 |
+| Release that fails the smoke test: traffic goes back | 3,948 | 0 | 0 |
+| Script interrupted half way | 3,033 | 0 | 0 |
+| Script killed hard, then a good release | 5,820 | 0 | 0 |
+| Two services in one run | 5,722 | 0 | 0 |
+| Nobody reads the output (SSH dropped) | 2,774 | 0 | 0 |
+| Release that goes from one copy to two | 2,854 | 0 | 0 |
+| Release of both copies | 2,919 | 0 | 0 |
 | Release that dies during the drain: traffic goes back | no load in this scene | - | - |
-| Plain `docker compose up -d` | 14,553 | 14,141 | 0 |
+| Plain `docker compose up -d` | 14,507 | 14,092 | 0 |
+
+An open WebSocket keeps working on the old copy during the drain, gets one clean close and connects again to the new one (187 messages, no broken connection). That needs an app that says goodbye on SIGTERM and a client that reconnects.
 
 The last row shows that the test does see failures. Its count says little about the length of the outage, since refused requests fail fast and are sent again at once.
 
-It takes about two and a half minutes. Not tested: several services in one run, WebSockets, Podman, macOS.
+It takes about three minutes. Not tested: Podman, macOS.
 
 ## What was there already
 

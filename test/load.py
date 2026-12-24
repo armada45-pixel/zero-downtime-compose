@@ -2,6 +2,7 @@
 import os, threading, urllib.request, uuid
 
 sent = []
+ports = os.environ.get("PORTS", "8080").split(",")
 
 
 def worker(path):
@@ -9,7 +10,7 @@ def worker(path):
         rid = uuid.uuid4().hex
         sent.append(rid)
         try:
-            urllib.request.urlopen(urllib.request.Request("http://router:8080" + path, data=rid.encode()), timeout=30).read()
+            urllib.request.urlopen(urllib.request.Request(f"http://router:{ports[len(sent) % len(ports)]}{path}", data=rid.encode()), timeout=30).read()
         except Exception as e:
             with open("/data/failed", "a") as f:
                 f.write(f"{path} {e}\n")

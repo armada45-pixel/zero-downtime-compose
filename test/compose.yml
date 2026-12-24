@@ -4,7 +4,7 @@ services:
     image: ${NGINX_IMAGE:-nginx:1-alpine}
     volumes: ["${WORK}/router.conf:/etc/nginx/conf.d/default.conf:ro", "${WORK}/pools:/etc/nginx/pools:ro"]
     depends_on: { app: { condition: service_healthy } }
-  app:
+  app: &app
     image: ${PYTHON_IMAGE:-python:3-slim}
     user: "${RUN_AS}"
     command: [python, -u, /app.py]
@@ -13,9 +13,17 @@ services:
     stop_grace_period: 30s
     deploy: { replicas: "${REPLICAS:-1}" }
     healthcheck: { test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz')"], interval: 2s, retries: 2, start_period: 4s, start_interval: 1s }
+  second: *app
   load:
     image: ${PYTHON_IMAGE:-python:3-slim}
     user: "${RUN_AS}"
     profiles: [load]
     command: [python, -u, /load.py]
+    environment: { PORTS: "${PORTS:-8080}" }
     volumes: ["./load.py:/load.py:ro", "${WORK}/data:/data"]
+  ws:
+    image: ${PYTHON_IMAGE:-python:3-slim}
+    user: "${RUN_AS}"
+    profiles: [load]
+    command: [python, -u, /ws.py]
+    volumes: ["./ws.py:/ws.py:ro", "${WORK}/data:/data"]

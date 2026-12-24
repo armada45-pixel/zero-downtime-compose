@@ -9,7 +9,7 @@ Read the part that matches the symptom.
 ## Requests fail while the old copy stops
 - It was still in DNS or in the pool. Switch the pool, reload, wait for zero connections, then stop.
 - `nginx -s reload` returns before the old workers stop taking requests. Read zero twice, a second apart.
-- Workers that hold a long stream (SSE, WebSocket) stay until it ends. Set `worker_shutdown_timeout` in the main nginx config and make clients reconnect.
+- Workers that hold a long stream (SSE, WebSocket) stay until it ends, so an open WebSocket uses all of `DRAIN_WAIT`. On SIGTERM the app should send a close frame (1001), or it blocks its own shutdown. Set `worker_shutdown_timeout` in the main nginx config and make clients reconnect.
 - A caller that keeps connections to the router alive can hit one that a reload closes: `keepalive_timeout 0` on the router's servers.
 - `stop_grace_period` is 10 s by default, then SIGKILL. Set it above the longest request or job.
 - `CMD npm start` or `CMD sh -c ...`: the shell is PID 1 and the app never sees SIGTERM. Use the exec form.
@@ -39,5 +39,5 @@ Safe, also for a POST: connection refused, host unreachable, connect timeout, an
 ## The deploy script itself
 - `cmd | tail; echo $?` shows the status of `tail`. Save `rc=$?` right after the command, or use `pipefail`.
 - Two deploys at once: take a lock. `roll.sh` does.
-- A dropped SSH session kills the script. Run it in `tmux` or with `nohup`. `roll.sh` undoes an unfinished roll when it is interrupted, and after a hard kill on its next run.
+- A dropped SSH session can kill a script. Run it in `tmux` or with `nohup`. `roll.sh` undoes an unfinished roll when it is interrupted, and after a hard kill on its next run.
 - Overwriting the running release's image tag before giving it a second tag leaves nothing to roll back to.

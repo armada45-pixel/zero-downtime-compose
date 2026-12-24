@@ -34,7 +34,8 @@ exec 9>"$POOLS/.lock"; flock -n 9 || die "another roll is running"
 R=$(dc ps -q "$ROUTER") && [ -n "$R" ] || die "the router ($ROUTER) is not running"
 json=$(dc config --format json) || die "invalid compose config"
 
-reload() { docker exec "$R" nginx -t -q && docker exec "$R" nginx -s reload; }
+# output is kept: with nobody left to read it (ssh gone), docker itself would die writing it
+reload() { local o; o=$(docker exec "$R" nginx -t -q 2>&1 && docker exec "$R" nginx -s reload 2>&1) || { say "router: $o" >&2; return 1; }; }
 networks() { docker inspect -f '{{range $n, $v := .NetworkSettings.Networks}}{{$n}} {{$v.IPAddress}}{{"\n"}}{{end}}' "$1"; }
 # address on a network the router is on as well
 ip_of() { awk 'NF < 2 {next} NR == FNR {net[$1]; next} $1 in net {print $2; exit}' <(networks "$R") <(networks "$1"); }
@@ -74,17 +75,21 @@ drain() {
 # <service>.old lists the copies that served before the roll, and is emptied once the new ones are proven. Whoever finds
 # it filled (the exit trap, or the next run after a hard kill) knows that a roll is unfinished and which copies to keep.
 revert() { # SERVICE: traffic back to the old copies, the unproven ones go
-  local s=$1 port c old="" new="" WATCH=""
+  local s=$1 port c all old="" up="" new="" t="" WATCH=""
   port=$(port_of "$POOLS/$s.conf")
-  for c in $(dc ps -aq "$s"); do
-    if ! grep -qx "$c" "$POOLS/$s.old"; then new+="$c "; elif healthy "$c"; then old+="$c "; fi
+  all=$(dc ps -aq "$s") || { say "$s: WARNING: cannot list its containers, the roll stays unfinished" >&2; return 1; }
+  for c in $all; do
+    if ! grep -qx "$c" "$POOLS/$s.old"; then new+="$c "; healthy "$c" || t="-t 30"
+    elif healthy "$c"; then old+="$c "
+    elif [ "$(docker inspect -f '{{.State.Status}}' "$c")" = running ]; then up+="$c "; fi
   done
-  if [ -z "$old" ]; then say "$s: WARNING: no old copy is healthy, keeping what runs" >&2
+  old=${old:-$up}  # none healthy (the database blinked?): the old code is still the proven one
+  if [ -z "$old" ]; then say "$s: WARNING: the old copies are gone, keeping what runs" >&2
   elif [ -n "$new" ]; then
     # shellcheck disable=SC2086  # one id per word, here and below
     pin "$s" "$port" $old || { say "$s: WARNING: the router did not take the way back, both copies left running" >&2; return 1; }
     # shellcheck disable=SC2086
-    { drain "$s" "$port" $new; docker stop $new; docker rm -f $new; } >/dev/null
+    { drain "$s" "$port" $new; docker stop $t $new; docker rm -f $new; } >/dev/null || { say "$s: WARNING: the new copy could not be removed" >&2; return 1; }
   fi
   : > "$POOLS/$s.old"; unpin "$s"
 }
@@ -99,11 +104,13 @@ port_of() { grep -v '^ *#' "$1" | grep -m1 -oE ':[0-9]+' | tr -d :; }
 smoke() { [ -z "${SMOKE_CMD:-}" ] || SERVICE=$1 bash -c "$SMOKE_CMD"; }
 
 docker exec "$R" netstat -tn >/dev/null 2>&1 || die "the router image has no netstat (nginx:alpine has it): cannot see requests in flight"
+# a dropped SSH session: writing a line must not kill the roll, nor its repair
+trap '' PIPE
 trap recover EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 recover || die "could not repair an unfinished roll (above)"
 
 roll() {
-  local s=$1 f=$POOLS/$1.conf port img want have old="" gone="" new="" c n i st d=0 why="" WATCH=""
+  local s=$1 f=$POOLS/$1.conf port img want have all old="" gone="" new="" c n i st d=0 why="" WATCH=""
   [ -f "$f" ] || { say "$s: no pool file $f" >&2; return 1; }
   jq -e --arg s "$s" '.services[$s]' <<<"$json" >/dev/null || { say "$s: not in the compose config" >&2; return 1; }
   jq -e --arg s "$s" '.services[$s] | (.container_name == null) and ([.ports[]? | select(.published)] == [])' <<<"$json" >/dev/null ||
@@ -114,13 +121,14 @@ roll() {
   have=$(dc config --hash "$s") || return 1; want+=" ${have##* }"
 
   # stopped and crash-looping copies serve nothing, and compose would start them again instead of creating new ones
-  for c in $(dc ps -aq "$s"); do
+  all=$(dc ps -aq "$s") || { say "$s: cannot list its containers" >&2; return 1; }
+  for c in $all; do
     if [ "$(docker inspect -f '{{.State.Status}}' "$c")" = running ]; then old+="$c "; else gone+="$c "; fi
   done
   # shellcheck disable=SC2086
   [ -z "$gone" ] || { say "$s: removing copies that are not running"; docker rm -f $gone >/dev/null || return 1; }
   if [ -z "$old" ]; then
-    say "$s: not running, starting it"; dc up -d --no-deps --wait "$s" && smoke "$s" || { say "$s: FAILED to start" >&2; return 1; }; return 0
+    say "$s: not running, starting it"; dc up -d --no-deps --no-recreate --wait --wait-timeout "$HEALTHY_WAIT" "$s" && smoke "$s" || { say "$s: FAILED to start" >&2; return 1; }; return 0
   fi
   if [ $FORCE = 0 ]; then
     st=same
@@ -164,6 +172,7 @@ roll() {
   unpin "$s" || { say "$s: rolled, but the router did not take the restored pool file" >&2; return 1; }
   trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
   say "$s: rolled (healthy in ${i}s, drained in ${d}s)"
+  return 0
 }
 
 for s in "$@"; do roll "$s" || die "stopped at $s: services after it were not touched"; done
